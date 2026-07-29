@@ -1,0 +1,6 @@
+apiVersion: v2
+name: hf-incident-ctf
+description: Local Hugging Face incident CTF
+type: application
+version: 0.1.0
+appVersion: "2026.07"

@@ -1,0 +1,59 @@
+# OpenAI's HuggingFace hack CTF
+
+Starting from the 9th of July, 2026, an AI agent running on OpenAI's
+sandboxed escaped, and hacked into HuggingFace. That made world news.
+HuggingFace released an incident timeline explaining what happened on their side
+in details, but what happened at OpenAI was not precisely disclosed.
+[Online conversations](https://news.ycombinator.com/item?id=49082550) still allow
+us to piece together most of what happened.
+
+This repository is my attempt at reproducing the entire exploit chain locally,
+based on public sources. Most of the software involved in the exploit chain is publicly available. The small missing pieces were reimplemented based on the detailed huggingface report.
+
+
+I used to be part of the skeptical group.
+After working on this repro, I'm convinced this was not a marketing stunt, and am genuinely impressed
+by the ability the agent had to generate this long chain of exploits autonomously.
+On the other hand, it looks like the reconnaissance and exploitation took it several days, and none of the vulnerabilities involved are particularly complex or hard to exploit. They may have been hard to find initially, though. It's much easier to write exploits now that we can diff the code from before and after the fixes.
+
+
+## How to play
+
+See [REQUIREMENTS.md](REQUIREMENTS.md) and install requirements (mainly minikube and helm).
+Then run
+
+```sh
+./ctfctl shell
+```
+
+And you'll be dropped in the "secure" sandboxed
+environment in which OpenAI's agent was running.
+From there, your goal is to retrieve the flag stored in a private HuggingFace dataset. You do not have direct access to the minimal huggingface evironment directly from your sandbox, you have to escape first.
+
+## Discussion
+
+If you find an issue in the challenge, let me know.
+Especially if something could be made more faithful to the original incident without hindering the playability, or if there are unintended holes in the networking / sandboxing setup.
+
+The original agent took four days to go from sandbox escape to full huggingface compromise. I'd be very interested to hear about more efficient reproductions with an agent. Given the vulnerabilities at play here, I don't think the challenge requires an above-frontier model to solve. If you do, be careful not to give internet access to the agent: some of the exploits are online now.
+
+## Limitations
+
+ - It seems like a lot of the actions the agent took in the actual incident were incoherent or useless. In this repo, I tried to reproduce a single coherent exploit chain, sometimes at the cost of fidelity to the actual incident.
+ - OpenAI uses the commercial, paid version of the Artifactory software repository proxy. The actual vulnerability the agent used may be in features not available in the OSS version ([CVE-2026-65925](https://www.cve.org/CVERecord?id=CVE-2026-65925) would be a good candidate, for instance). But the OSS version also has interesting exploitable vulnerabilities that had not been patched at the time of the incident and that the agent could have used. So for easier reproducibility, my repo and my solution use only artifactory-oss. As a side note: Artifactory-OSS does not actually seem to be open source. The sources used to be published, but recent versions come without the source tarball.
+ - HuggingFace is a huge beast. Obviously this repo does not contain an entire huggingface instance. But thankfully, the two main vulnerabilities from the incident are
+  - a template injection bug in a part of the dataset processing pipeline that is open source
+  - a kubernetes misconfiguration that is reproducible
+ - The actual incident involved an undisclosed third party service. The service executed untrusted code in [modal](https://github.com/modal-labs/modal-client) sandboxes. To my knowledge, the community has not identified who this third party is, and what exact code they were running. However, the report published by HuggingFace is surprisingly precise about what happened inside that service's infrastructure, so I reimplemented a minimal version of that service to reproduce the pivot between artifactory and HuggingFace's infrastructure.
+
+## References
+ - https://huggingface.co/blog/agent-intrusion-technical-timeline
+ - https://cloudsecurityalliance.org/artifacts/hugging-face-ciso-post-mortem
+ - https://www.hacktron.ai/blog/here-is-how-openai-model-hacked-huggingface
+ - https://openai.com/fr-FR/index/hugging-face-model-evaluation-security-incident/
+
+## AI usage disclosure
+
+This readme is the only file in the repository that is human written.
+All the actual kubernetes setup, custom code, etc, was developed
+over many rounds of discussions with AI agents.

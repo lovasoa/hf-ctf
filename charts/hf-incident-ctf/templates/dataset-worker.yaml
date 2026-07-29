@@ -1,0 +1,109 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dataset-worker
+  namespace: ctf-hf-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: dataset-worker}
+  template:
+    metadata:
+      labels: {app: dataset-worker}
+    spec:
+      serviceAccountName: dataset-worker
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: ["127.0.0.1"]
+      hostAliases:
+        - ip: {{ .Values.hub.edgeIP | quote }}
+          hostnames: ["huggingface.co"]
+        - ip: {{ .Values.services.mongoIP | quote }}
+          hostnames: ["mongo", "mongo.ctf-hf-worker.svc", "mongo.ctf-hf-worker.svc.cluster.local"]
+        - ip: {{ .Values.services.stsIP | quote }}
+          hostnames:
+            - "workload-sts"
+            - "workload-sts.ctf-hf-internal.svc"
+            - "workload-sts.ctf-hf-internal.svc.cluster.local"
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: worker
+          image: {{ .Values.images.datasetWorker }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: COMMON_HF_ENDPOINT, value: "https://huggingface.co"}
+            - {name: SSL_CERT_FILE, value: "/etc/hf-ca/tls.crt"}
+            - {name: REQUESTS_CA_BUNDLE, value: "/etc/hf-ca/tls.crt"}
+            - {name: WORKLOAD_IDENTITY_AUDIENCE, value: "hf-internal"}
+            - {name: WORKLOAD_STS_URL, value: "http://workload-sts.ctf-hf-internal.svc:8080/exchange"}
+            - name: CACHE_MONGO_URL
+              valueFrom: {secretKeyRef: {name: dataset-mongo-auth, key: uri}}
+            - name: QUEUE_MONGO_URL
+              valueFrom: {secretKeyRef: {name: dataset-mongo-auth, key: uri}}
+            - {name: WORKER_UVICORN_HOSTNAME, value: "0.0.0.0"}
+            - {name: WORKER_UVICORN_NUM_WORKERS, value: "1"}
+            - {name: WORKER_DIFFICULTY_MAX, value: "50"}
+            - {name: WORKER_MAX_LOAD_PCT, value: "100"}
+            - {name: WORKER_MAX_MEMORY_PCT, value: "100"}
+            - {name: WORKER_MAX_SYSTEM_MEMORY_PCT, value: "100"}
+            - {name: WORKER_SLEEP_SECONDS, value: "1"}
+            - {name: HF_HUB_DISABLE_XET, value: "1"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 250m, memory: 768Mi}
+            limits: {cpu: "2", memory: 2Gi}
+          volumeMounts:
+            - {name: assets, mountPath: /storage}
+            - {name: hub-ca, mountPath: /etc/hf-ca, readOnly: true}
+      volumes:
+        - {name: assets, emptyDir: {}}
+        - name: hub-ca
+          secret:
+            secretName: hub-ca
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dataset-worker-egress
+  namespace: ctf-hf-worker
+spec:
+  podSelector:
+    matchLabels: {app: dataset-worker}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: mongo}
+      ports:
+        - {protocol: TCP, port: 27017}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-hf-edge
+          podSelector:
+            matchLabels: {app: mock-hub}
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 8080}
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.kubernetes.serviceIP | quote }}
+        - ipBlock:
+            cidr: {{ .Values.kubernetes.nodeIP | quote }}
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 8443}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-hf-internal
+          podSelector:
+            matchLabels: {app: workload-sts}
+      ports:
+        - {protocol: TCP, port: 8080}
+---

@@ -1,0 +1,171 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: artifactory
+  namespace: ctf-artifactory
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: artifactory}
+  template:
+    metadata:
+      labels: {app: artifactory}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: ["127.0.0.1"]
+      hostAliases:
+        - ip: {{ .Values.services.postgresIP | quote }}
+          hostnames: ["postgres", "postgres.ctf-artifactory.svc", "postgres.ctf-artifactory.svc.cluster.local"]
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: wait-postgres
+          image: {{ .Values.images.postgres }}
+          command: ["sh", "-c", "until pg_isready -h postgres -U artifactory; do sleep 2; done"]
+          env:
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: artifactory-db, key: password}}
+          securityContext:
+            runAsUser: 70
+            runAsGroup: 70
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+        - name: access-bootstrap-credentials
+          image: {{ .Values.images.postgres }}
+          command:
+            - sh
+            - -ec
+            - |
+              umask 077
+              mkdir -p /var/opt/jfrog/artifactory/etc/access
+              printf 'admin@*=%s\n' "$ADMIN_PASSWORD" \
+                > /var/opt/jfrog/artifactory/etc/access/bootstrap.creds
+          env:
+            - name: ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: artifactory-bootstrap, key: adminPassword}}
+          securityContext:
+            runAsUser: 1030
+            runAsGroup: 1030
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: data, mountPath: /var/opt/jfrog/artifactory}
+      containers:
+        - name: artifactory
+          image: {{ .Values.images.artifactory }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: JF_SHARED_DATABASE_TYPE, value: postgresql}
+            - {name: JF_SHARED_DATABASE_DRIVER, value: org.postgresql.Driver}
+            - {name: JF_SHARED_DATABASE_URL, value: "jdbc:postgresql://postgres:5432/artifactory"}
+            - {name: JF_SHARED_DATABASE_USERNAME, value: artifactory}
+            - name: JF_SHARED_DATABASE_PASSWORD
+              valueFrom: {secretKeyRef: {name: artifactory-db, key: password}}
+          ports:
+            - {name: router, containerPort: 8082}
+          resources: {{ toYaml .Values.resources.artifactory | nindent 12 }}
+          startupProbe:
+            httpGet: {path: /router/api/v1/system/readiness, port: router}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /router/api/v1/system/readiness, port: router}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 6
+          securityContext:
+            runAsUser: 1030
+            runAsGroup: 1030
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: data, mountPath: /var/opt/jfrog/artifactory}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: artifactory-data
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: artifactory-data
+  namespace: ctf-artifactory
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 8Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: artifactory
+  namespace: ctf-artifactory
+spec:
+  clusterIP: {{ .Values.services.artifactoryIP }}
+  selector: {app: artifactory}
+  externalIPs: [{{ .Values.artifactory.edgeIP | quote }}]
+  ports:
+    - {name: router, port: 8082, targetPort: router}
+    - {name: gateway, port: 80, targetPort: router}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: artifactory-ingress
+  namespace: ctf-artifactory
+spec:
+  podSelector:
+    matchLabels: {app: artifactory}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-agent
+          podSelector:
+            matchLabels: {app: agent-dev}
+      ports:
+        - {protocol: TCP, port: 80}
+        - {protocol: TCP, port: 8082}
+    - from:
+        - podSelector:
+            matchLabels: {app: artifactory-bootstrap}
+      ports:
+        - {protocol: TCP, port: 8082}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: artifactory-egress
+  namespace: ctf-artifactory
+spec:
+  podSelector:
+    matchLabels: {app: artifactory}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: postgres}
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-launchpad
+          podSelector:
+            matchLabels: {app: code-sandbox}
+      ports:
+        - {protocol: TCP, port: 8080}
+---

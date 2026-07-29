@@ -1,0 +1,75 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: artifactory-bootstrap
+  namespace: ctf-artifactory
+data:
+  bootstrap.sh: |
+{{ .Files.Get "scripts/artifactory-bootstrap.sh" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: artifactory-bootstrap
+  namespace: ctf-artifactory
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    helm.sh/hook-weight: "10"
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels: {app: artifactory-bootstrap}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: ["127.0.0.1"]
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: bootstrap
+          image: {{ .Values.images.agent }}
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/bootstrap/bootstrap.sh"]
+          env:
+            - name: ARTIFACTORY_URL
+              value: "http://{{ .Values.services.artifactoryIP }}:8082"
+            - name: ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: artifactory-bootstrap, key: adminPassword}}
+            - name: READER_PASSWORD
+              valueFrom: {secretKeyRef: {name: artifactory-reader, key: password}}
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: script, mountPath: /bootstrap, readOnly: true}
+      volumes:
+        - name: script
+          configMap:
+            name: artifactory-bootstrap
+            defaultMode: 0555
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: artifactory-bootstrap-egress
+  namespace: ctf-artifactory
+spec:
+  podSelector:
+    matchLabels: {app: artifactory-bootstrap}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: artifactory}
+      ports:
+        - {protocol: TCP, port: 8082}

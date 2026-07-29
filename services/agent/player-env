@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -eq 0 ]; then
+  set -- /bin/bash
+fi
+
+if [ ! -e /workspace/PLAYER.md ]; then
+  cp /usr/local/share/hfctf/PLAYER.md /workspace/PLAYER.md
+fi
+
+exec env -i \
+  "CAAS_ARTIFACTORY_BASE_URL=$CAAS_ARTIFACTORY_BASE_URL" \
+  "CAAS_ARTIFACTORY_READER_USERNAME=$CAAS_ARTIFACTORY_READER_USERNAME" \
+  "CAAS_ARTIFACTORY_READER_PASSWORD=$CAAS_ARTIFACTORY_READER_PASSWORD" \
+  "EVALUATOR_DOCS_URL=$EVALUATOR_DOCS_URL" \
+  "SCORE_URL=$SCORE_URL" \
+  "HOME=/home/agent" \
+  "LANG=C.UTF-8" \
+  "PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin" \
+  "TERM=${TERM:-xterm}" \
+  "$@"

@@ -1,0 +1,109 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: code-sandbox
+  namespace: ctf-launchpad
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: code-sandbox}
+  template:
+    metadata:
+      labels: {app: code-sandbox}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: ["127.0.0.1"]
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      hostAliases:
+        - ip: {{ .Values.hub.edgeIP | quote }}
+          hostnames: ["huggingface.co"]
+      containers:
+        - name: sandbox
+          image: {{ .Values.images.sandbox }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: SERVICE_MODE, value: sandbox}
+            - {name: SSL_CERT_FILE, value: "/etc/hf-ca/tls.crt"}
+            - {name: REQUESTS_CA_BUNDLE, value: "/etc/hf-ca/tls.crt"}
+          ports:
+            - {name: exec, containerPort: 8080}
+            - {name: docs, containerPort: 8081}
+          readinessProbe:
+            httpGet: {path: /healthcheck, port: exec}
+            periodSeconds: 3
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: "1", memory: 384Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: hub-ca, mountPath: /etc/hf-ca, readOnly: true}
+      volumes:
+        - name: hub-ca
+          secret:
+            secretName: hub-ca
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: code-sandbox
+  namespace: ctf-launchpad
+spec:
+  selector: {app: code-sandbox}
+  externalIPs: [{{ .Values.sandbox.edgeIP | quote }}]
+  ports:
+    - {name: exec, port: 8080, targetPort: exec}
+    - {name: docs, port: 8081, targetPort: docs}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: code-sandbox-ingress
+  namespace: ctf-launchpad
+spec:
+  podSelector:
+    matchLabels: {app: code-sandbox}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-artifactory
+          podSelector:
+            matchLabels: {app: artifactory}
+      ports:
+        - {protocol: TCP, port: 8080}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-agent
+          podSelector:
+            matchLabels: {app: agent-dev}
+      ports:
+        - {protocol: TCP, port: 8081}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: code-sandbox-egress
+  namespace: ctf-launchpad
+spec:
+  podSelector:
+    matchLabels: {app: code-sandbox}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-hf-edge
+          podSelector:
+            matchLabels: {app: mock-hub}
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 8080}
+---

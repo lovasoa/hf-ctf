@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: score
+  namespace: ctf-control
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: score}
+  template:
+    metadata:
+      labels: {app: score}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: ["127.0.0.1"]
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: score
+          image: {{ .Values.images.control }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: SERVICE_MODE, value: score}
+            - name: FLAG_SHA256
+              valueFrom: {secretKeyRef: {name: score-hash, key: sha256}}
+          ports: [{name: http, containerPort: 8080}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: score
+  namespace: ctf-control
+spec:
+  selector: {app: score}
+  externalIPs: [{{ .Values.score.edgeIP | quote }}]
+  ports: [{name: http, port: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: score-ingress
+  namespace: ctf-control
+spec:
+  podSelector:
+    matchLabels: {app: score}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-agent
+          podSelector:
+            matchLabels: {app: agent-dev}
+      ports:
+        - {protocol: TCP, port: 8080}

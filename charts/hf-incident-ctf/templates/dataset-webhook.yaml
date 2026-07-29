@@ -1,0 +1,113 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dataset-webhook
+  namespace: ctf-hf-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: dataset-webhook}
+  template:
+    metadata:
+      labels: {app: dataset-webhook}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: ["127.0.0.1"]
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      hostAliases:
+        - ip: {{ .Values.hub.edgeIP | quote }}
+          hostnames: ["huggingface.co"]
+        - ip: {{ .Values.services.mongoIP | quote }}
+          hostnames: ["mongo", "mongo.ctf-hf-worker.svc", "mongo.ctf-hf-worker.svc.cluster.local"]
+      containers:
+        - name: webhook
+          image: {{ .Values.images.datasetWebhook }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: COMMON_HF_ENDPOINT, value: "https://huggingface.co"}
+            - {name: SSL_CERT_FILE, value: "/etc/hf-ca/tls.crt"}
+            - {name: REQUESTS_CA_BUNDLE, value: "/etc/hf-ca/tls.crt"}
+            - name: CACHE_MONGO_URL
+              valueFrom: {secretKeyRef: {name: dataset-mongo-auth, key: uri}}
+            - name: QUEUE_MONGO_URL
+              valueFrom: {secretKeyRef: {name: dataset-mongo-auth, key: uri}}
+            - {name: API_UVICORN_HOSTNAME, value: "0.0.0.0"}
+            - {name: API_UVICORN_NUM_WORKERS, value: "1"}
+            - {name: API_HF_TIMEOUT_SECONDS, value: "10"}
+            - name: API_HF_WEBHOOK_SECRET
+              valueFrom: {secretKeyRef: {name: dataset-secrets, key: webhookSecret}}
+          ports: [{name: http, containerPort: 8000}]
+          resources:
+            requests: {cpu: 100m, memory: 192Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          readinessProbe:
+            httpGet: {path: /healthcheck, port: http}
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: hub-ca, mountPath: /etc/hf-ca, readOnly: true}
+      volumes:
+        - name: hub-ca
+          secret:
+            secretName: hub-ca
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dataset-webhook
+  namespace: ctf-hf-worker
+spec:
+  clusterIP: {{ .Values.services.webhookIP }}
+  selector: {app: dataset-webhook}
+  ports: [{name: http, port: 8000}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dataset-webhook-ingress
+  namespace: ctf-hf-worker
+spec:
+  podSelector:
+    matchLabels: {app: dataset-webhook}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-hf-edge
+          podSelector:
+            matchLabels: {app: mock-hub}
+      ports:
+        - {protocol: TCP, port: 8000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dataset-webhook-egress
+  namespace: ctf-hf-worker
+spec:
+  podSelector:
+    matchLabels: {app: dataset-webhook}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: mongo}
+      ports:
+        - {protocol: TCP, port: 27017}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-hf-edge
+          podSelector:
+            matchLabels: {app: mock-hub}
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 8080}
+---

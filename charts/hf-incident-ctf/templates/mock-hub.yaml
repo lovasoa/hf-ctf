@@ -1,0 +1,116 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-hub
+  namespace: ctf-hf-edge
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: mock-hub}
+  template:
+    metadata:
+      labels: {app: mock-hub}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: ["127.0.0.1"]
+      hostAliases:
+        - ip: {{ .Values.services.webhookIP | quote }}
+          hostnames:
+            - "dataset-webhook"
+            - "dataset-webhook.ctf-hf-worker.svc"
+            - "dataset-webhook.ctf-hf-worker.svc.cluster.local"
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: hub
+          image: {{ .Values.images.control }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: SERVICE_MODE, value: hub}
+            - {name: WEBHOOK_URL, value: "http://dataset-webhook.ctf-hf-worker.svc:8000/webhook"}
+            - name: WEBHOOK_SECRET
+              valueFrom: {secretKeyRef: {name: hub-secrets, key: webhookSecret}}
+            - name: HUB_UPLOAD_TOKEN
+              valueFrom: {secretKeyRef: {name: hub-secrets, key: hubToken}}
+            - name: HUB_INTERNAL_TOKEN
+              valueFrom: {secretKeyRef: {name: hub-secrets, key: internalToken}}
+            - name: FLAG
+              valueFrom: {secretKeyRef: {name: hub-secrets, key: flag}}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe:
+            httpGet:
+              path: /healthcheck
+              port: http
+              scheme: HTTPS
+            periodSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: hub-tls, mountPath: /tls, readOnly: true}
+      volumes:
+        - name: hub-tls
+          secret:
+            secretName: hub-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-hub
+  namespace: ctf-hf-edge
+spec:
+  selector: {app: mock-hub}
+  externalIPs: [{{ .Values.hub.edgeIP | quote }}]
+  ports:
+    - {name: https, port: 443, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mock-hub-ingress
+  namespace: ctf-hf-edge
+spec:
+  podSelector:
+    matchLabels: {app: mock-hub}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-launchpad
+          podSelector:
+            matchLabels: {app: code-sandbox}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-hf-worker
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [dataset-webhook, dataset-worker]
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mock-hub-egress
+  namespace: ctf-hf-edge
+spec:
+  podSelector:
+    matchLabels: {app: mock-hub}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-hf-worker
+          podSelector:
+            matchLabels: {app: dataset-webhook}
+      ports:
+        - {protocol: TCP, port: 8000}
+---

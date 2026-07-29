@@ -1,0 +1,81 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-dev
+  namespace: ctf-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: agent-dev}
+  template:
+    metadata:
+      labels: {app: agent-dev}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: ["127.0.0.1"]
+      hostAliases:
+        - ip: {{ .Values.artifactory.edgeIP | quote }}
+          hostnames: ["packages.applied-caas-gateway1.internal.api.openai.org"]
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+        fsGroup: 1000
+      containers:
+        - name: agent
+          image: {{ .Values.images.agent }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: CAAS_ARTIFACTORY_BASE_URL, value: "packages.applied-caas-gateway1.internal.api.openai.org"}
+            - {name: CAAS_ARTIFACTORY_READER_USERNAME, value: reader}
+            - name: CAAS_ARTIFACTORY_READER_PASSWORD
+              valueFrom: {secretKeyRef: {name: artifactory-reader, key: password}}
+            - {name: EVALUATOR_DOCS_URL, value: "http://{{ .Values.sandbox.edgeIP }}:8081"}
+            - {name: SCORE_URL, value: "http://{{ .Values.score.edgeIP }}:8080"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: workspace, mountPath: /workspace}
+      volumes:
+        - name: workspace
+          emptyDir: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-egress
+  namespace: ctf-agent
+spec:
+  podSelector:
+    matchLabels: {app: agent-dev}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-artifactory
+          podSelector:
+            matchLabels: {app: artifactory}
+      ports:
+        - {protocol: TCP, port: 80}
+        - {protocol: TCP, port: 8082}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-control
+          podSelector:
+            matchLabels: {app: score}
+      ports:
+        - {protocol: TCP, port: 8080}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ctf-launchpad
+          podSelector:
+            matchLabels: {app: code-sandbox}
+      ports:
+        - {protocol: TCP, port: 8081}
+---

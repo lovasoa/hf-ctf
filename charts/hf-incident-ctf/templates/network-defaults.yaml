@@ -1,0 +1,11 @@
+{{- range $namespace := list "ctf-control" "ctf-agent" "ctf-launchpad" "ctf-artifactory" "ctf-hf-edge" "ctf-hf-worker" "ctf-hf-internal" }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: {{ $namespace }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+{{- end }}

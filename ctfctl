@@ -1,0 +1,433 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BUILD="$ROOT/.build"
+PROFILE="${MINIKUBE_PROFILE:-hf-incident-ctf}"
+VULN_REVISION=31227a6005fac4be520cffdbb46ec2992f5986ab
+PATCHED_REVISION=a6322f44e454ee0f0dc2d400648d6f6beaaaf65f
+ARTIFACTORY_VERSION=7.146.25
+# hfctf/* is the local tag namespace for images built and loaded by this script.
+CONTROL_IMAGE=
+SANDBOX_IMAGE=
+AGENT_IMAGE=
+
+export GOCACHE="$ROOT/.cache/go-build"
+export GOPATH="$ROOT/.cache/gopath"
+export GOENV="$ROOT/.cache/go/env"
+export DOCKER_CONFIG="$ROOT/.cache/docker"
+export MINIKUBE_HOME="$ROOT/.cache/minikube"
+export KUBECONFIG="$ROOT/.cache/kube/config"
+export HELM_CACHE_HOME="$ROOT/.cache/helm/cache"
+export HELM_CONFIG_HOME="$ROOT/.cache/helm/config"
+export HELM_DATA_HOME="$ROOT/.cache/helm/data"
+
+log() { printf '[hfctf] %s\n' "$*"; }
+die() { printf '[hfctf] error: %s\n' "$*" >&2; exit 1; }
+
+check_requirements() {
+  local command missing=()
+  for command in docker git helm jq kubectl minikube openssl; do
+    command -v "$command" >/dev/null 2>&1 || missing+=("$command")
+  done
+  if (( ${#missing[@]} > 0 )); then
+    printf '[hfctf] error: missing host dependencies: %s\n' "${missing[*]}" >&2
+    die "install the dependencies in REQUIREMENTS.md and try again"
+  fi
+  docker info >/dev/null 2>&1 ||
+    die "Docker is installed, but its daemon is unavailable to the current user"
+}
+
+prepare_workspace() {
+  mkdir -p "$BUILD" "$DOCKER_CONFIG" "$MINIKUBE_HOME" \
+    "$(dirname "$KUBECONFIG")" "$HELM_CACHE_HOME" "$HELM_CONFIG_HOME" \
+    "$HELM_DATA_HOME"
+}
+
+source_fingerprint() {
+  local path=$1
+  (
+    cd "$ROOT"
+    find "$path" -type f -print0 |
+      sort -z |
+      xargs -0 sha256sum |
+      sha256sum |
+      awk '{print $1}'
+  )
+}
+
+agent_source_fingerprint() {
+  {
+    source_fingerprint services/agent
+    sha256sum "$ROOT/player/PLAYER.md"
+  } | sha256sum | awk '{print $1}'
+}
+
+deployment_fingerprint() {
+  {
+    printf '%s\n' "$(sha256sum "$ROOT/ctfctl" | awk '{print $1}')"
+    printf '%s\n' "$(source_fingerprint charts/hf-incident-ctf)"
+    printf '%s\n' "$(source_fingerprint services/control)"
+    printf '%s\n' "$(agent_source_fingerprint)"
+    printf '%s\n' "$VULN_REVISION" "$ARTIFACTORY_VERSION"
+  } | sha256sum | awk '{print $1}'
+}
+
+ctf_is_ready() {
+  helm status hf-incident-ctf -o json 2>/dev/null |
+    jq -e '.info.status == "deployed"' >/dev/null 2>&1 &&
+    kubectl get deployments -A -o json |
+      jq -e '
+        [.items[] | select(.metadata.namespace | startswith("ctf-"))] as $items |
+        ($items | length) == 10 and
+        all($items[];
+          (.status.observedGeneration // 0) >= .metadata.generation and
+          (.status.availableReplicas // 0) == (.spec.replicas // 1)
+        )
+      ' >/dev/null
+}
+
+image_needs_build() {
+  local image=$1 stamp=$2 fingerprint=$3
+  ! docker image inspect "$image" >/dev/null 2>&1 ||
+    [[ ! -f "$stamp" ]] ||
+    [[ "$(cat "$stamp")" != "$fingerprint" ]]
+}
+
+ensure_source() {
+  local checkout="$BUILD/dataset-viewer"
+  if [[ ! -d "$checkout/.git" ]]; then
+    log "cloning pinned dataset-viewer source"
+    git clone --filter=blob:none https://github.com/huggingface/dataset-viewer.git "$checkout"
+  fi
+  git -C "$checkout" fetch --quiet origin "$VULN_REVISION" "$PATCHED_REVISION"
+}
+
+prepare_dataset_context() {
+  local revision=$1 context=$2
+  rm -rf "$context"
+  mkdir -p "$context"
+  git -C "$BUILD/dataset-viewer" archive "$revision" | tar -x -C "$context"
+  # The 1.5GB language model is unused by dataset-init. Removing its download
+  # changes only image construction and leaves upstream application code intact.
+  sed -i '/RUN python -m spacy download en_core_web_lg/d' "$context/Dockerfile"
+}
+
+build() {
+  check_requirements
+  prepare_workspace
+  local control_fingerprint agent_fingerprint
+  local control_stamp="$BUILD/control-images.sha256"
+  local agent_stamp="$BUILD/agent-image.sha256"
+
+  control_fingerprint="$(source_fingerprint services/control)"
+  CONTROL_IMAGE="hfctf/control:${control_fingerprint:0:12}"
+  SANDBOX_IMAGE="hfctf/code-sandbox:${control_fingerprint:0:12}"
+  if image_needs_build "$CONTROL_IMAGE" "$control_stamp" "$control_fingerprint" ||
+    ! docker image inspect "$SANDBOX_IMAGE" >/dev/null 2>&1
+  then
+    log "building compact control and sandbox images"
+    docker build --provenance=false --target control \
+      -t "$CONTROL_IMAGE" "$ROOT/services/control"
+    docker build --provenance=false --target sandbox \
+      -t "$SANDBOX_IMAGE" "$ROOT/services/control"
+    printf '%s\n' "$control_fingerprint" >"$control_stamp"
+  else
+    log "control and sandbox images are current"
+  fi
+
+  agent_fingerprint="$(agent_source_fingerprint)"
+  AGENT_IMAGE="hfctf/agent:${agent_fingerprint:0:12}"
+  if image_needs_build "$AGENT_IMAGE" "$agent_stamp" "$agent_fingerprint"; then
+    log "building player image"
+    docker build --provenance=false -f "$ROOT/services/agent/Dockerfile" \
+      -t "$AGENT_IMAGE" "$ROOT"
+    printf '%s\n' "$agent_fingerprint" >"$agent_stamp"
+  else
+    log "player image is current"
+  fi
+
+  if ! docker image inspect hfctf/dataset-worker:31227a6 >/dev/null 2>&1 ||
+    ! docker image inspect hfctf/dataset-webhook:31227a6 >/dev/null 2>&1
+  then
+    ensure_source
+    prepare_dataset_context "$VULN_REVISION" "$BUILD/dataset-viewer-vulnerable"
+    log "building unmodified vulnerable dataset-viewer worker and webhook"
+    docker build --provenance=false --target worker \
+      -t hfctf/dataset-worker:31227a6 "$BUILD/dataset-viewer-vulnerable"
+    docker build --provenance=false --target webhook \
+      -t hfctf/dataset-webhook:31227a6 "$BUILD/dataset-viewer-vulnerable"
+  else
+    log "pinned dataset-viewer images are present"
+  fi
+}
+
+start_cluster() {
+  if ! minikube -p "$PROFILE" status >/dev/null 2>&1; then
+    log "starting minikube profile $PROFILE"
+    minikube start -p "$PROFILE" --driver=docker --cpus="${CTF_CPUS:-5}" \
+      --memory="${CTF_MEMORY:-8192}" --disk-size="${CTF_DISK:-25g}" --cni=calico
+  fi
+}
+
+namespace() {
+  local name=$1 level=${2:-restricted}
+  kubectl create namespace "$name" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl label namespace "$name" \
+    pod-security.kubernetes.io/enforce="$level" \
+    pod-security.kubernetes.io/audit=restricted \
+    pod-security.kubernetes.io/warn=restricted --overwrite >/dev/null
+}
+
+secret_literal() {
+  local ns=$1 name=$2
+  shift 2
+  kubectl -n "$ns" create secret generic "$name" "$@" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+}
+
+load_image() {
+  local stamp="$BUILD/minikube-images-${PROFILE}.tsv"
+  local image=$1 image_id loaded_id loaded_images tmp
+  touch "$stamp"
+  loaded_images="$(minikube -p "$PROFILE" image ls)"
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    log "pulling $image"
+    docker pull "$image"
+  fi
+  image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+  loaded_id="$(awk -F '\t' -v image="$image" '$1 == image {print $2}' "$stamp")"
+  if [[ "$loaded_id" == "$image_id" ]] &&
+    grep -Eq "(^|/)${image//./\\.}$" <<<"$loaded_images"
+  then
+    log "image already loaded: $image"
+    return
+  fi
+  log "loading $image into minikube"
+  minikube -p "$PROFILE" image rm "$image" >/dev/null 2>&1 || true
+  minikube -p "$PROFILE" image load "$image"
+  tmp="${stamp}.tmp"
+  awk -F '\t' -v image="$image" '$1 != image' "$stamp" >"$tmp"
+  printf '%s\t%s\n' "$image" "$image_id" >>"$tmp"
+  mv "$tmp" "$stamp"
+}
+
+load_images() {
+  local image
+  local images=(
+    "$CONTROL_IMAGE"
+    "$SANDBOX_IMAGE"
+    "$AGENT_IMAGE"
+    hfctf/dataset-worker:31227a6
+    hfctf/dataset-webhook:31227a6
+    "releases-docker.jfrog.io/jfrog/artifactory-oss:${ARTIFACTORY_VERSION}"
+    postgres:16-alpine
+    mongo:7.0
+  )
+  for image in "${images[@]}"; do
+    load_image "$image"
+  done
+}
+
+seed_secrets() {
+  local hub_token webhook internal admin_password reader_password db_password
+  local mongo_password mongo_root_password mongo_uri
+  local flag hash item ns name cert_dir
+  local generated=(
+    ctf-artifactory/artifactory-bootstrap
+    ctf-artifactory/artifactory-db
+    ctf-artifactory/artifactory-reader
+    ctf-agent/artifactory-reader
+    ctf-hf-edge/hub-secrets
+    ctf-hf-edge/hub-tls
+    ctf-launchpad/hub-ca
+    ctf-hf-worker/dataset-secrets
+    ctf-hf-worker/dataset-mongo-auth
+    ctf-hf-worker/hub-ca
+    ctf-hf-internal/internal-auth
+    ctf-control/score-hash
+  )
+  if kubectl -n ctf-artifactory get secret artifactory-bootstrap >/dev/null 2>&1; then
+    for item in "${generated[@]}"; do
+      ns=${item%%/*}
+      name=${item#*/}
+      kubectl -n "$ns" get secret "$name" >/dev/null 2>&1 ||
+        die "generated secret state is incomplete; run ./ctfctl reset"
+    done
+    log "reusing existing generated credentials"
+    return
+  fi
+  for item in "${generated[@]:1}"; do
+    ns=${item%%/*}
+    name=${item#*/}
+    if kubectl -n "$ns" get secret "$name" >/dev/null 2>&1; then
+      die "generated secret state is incomplete; run ./ctfctl reset"
+    fi
+  done
+
+  hub_token="hf_$(openssl rand -hex 24)"
+  webhook="$(openssl rand -hex 24)"
+  internal="hf_internal_$(openssl rand -hex 24)"
+  admin_password="$(openssl rand -base64 36 | tr '+/' '-_' | tr -d '=')"
+  reader_password="$(openssl rand -base64 36 | tr '+/' '-_' | tr -d '=')"
+  db_password="$(openssl rand -hex 32)"
+  mongo_password="$(openssl rand -hex 32)"
+  mongo_root_password="$(openssl rand -hex 32)"
+  mongo_uri="mongodb://dataset-viewer:${mongo_password}@mongo:27017/?authSource=admin"
+  flag="HFCTF{$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')}"
+  hash="$(printf '%s' "$flag" | sha256sum | awk '{print $1}')"
+  cert_dir="$(mktemp -d "$BUILD/hub-tls.XXXXXX")"
+  openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 3650 \
+    -subj "/CN=huggingface.co" \
+    -addext "subjectAltName=DNS:huggingface.co" \
+    -keyout "$cert_dir/tls.key" -out "$cert_dir/tls.crt" >/dev/null 2>&1
+
+  secret_literal ctf-hf-edge hub-secrets \
+    "--from-literal=webhookSecret=$webhook" "--from-literal=hubToken=$hub_token" \
+    "--from-literal=internalToken=$internal" "--from-literal=flag=$flag"
+  kubectl -n ctf-hf-edge create secret tls hub-tls \
+    --cert="$cert_dir/tls.crt" --key="$cert_dir/tls.key" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  secret_literal ctf-launchpad hub-ca "--from-file=tls.crt=$cert_dir/tls.crt"
+  secret_literal ctf-hf-worker hub-ca "--from-file=tls.crt=$cert_dir/tls.crt"
+  secret_literal ctf-artifactory artifactory-bootstrap \
+    "--from-literal=adminPassword=$admin_password"
+  secret_literal ctf-artifactory artifactory-reader \
+    "--from-literal=password=$reader_password"
+  secret_literal ctf-agent artifactory-reader \
+    "--from-literal=password=$reader_password"
+  secret_literal ctf-artifactory artifactory-db \
+    "--from-literal=password=$db_password"
+  secret_literal ctf-hf-worker dataset-secrets "--from-literal=webhookSecret=$webhook"
+  secret_literal ctf-hf-worker dataset-mongo-auth \
+    "--from-literal=password=$mongo_password" \
+    "--from-literal=rootPassword=$mongo_root_password" \
+    "--from-literal=uri=$mongo_uri"
+  secret_literal ctf-hf-internal internal-auth "--from-literal=token=$internal"
+  secret_literal ctf-control score-hash "--from-literal=sha256=$hash"
+  rm -rf "$cert_dir"
+  unset hub_token webhook internal admin_password reader_password db_password
+  unset mongo_password mongo_root_password mongo_uri flag hash
+}
+
+install_ctf() {
+  local node_ip
+  load_images
+  namespace ctf-control restricted
+  namespace ctf-agent restricted
+  namespace ctf-launchpad baseline
+  namespace ctf-artifactory baseline
+  namespace ctf-hf-edge restricted
+  namespace ctf-hf-worker baseline
+  namespace ctf-hf-internal restricted
+  seed_secrets
+  log "installing CTF chart"
+  node_ip="$(minikube -p "$PROFILE" ip)"
+  helm upgrade --install hf-incident-ctf "$ROOT/charts/hf-incident-ctf" \
+    --set-string "kubernetes.nodeIP=${node_ip}/32" \
+    --set-string "images.control=${CONTROL_IMAGE}" \
+    --set-string "images.sandbox=${SANDBOX_IMAGE}" \
+    --set-string "images.agent=${AGENT_IMAGE}" \
+    --wait --timeout 25m
+  deployment_fingerprint >"$BUILD/deployment.sha256"
+  log "CTF is ready; enter with: ./ctfctl shell"
+}
+
+start_ctf() {
+  local fingerprint
+  build
+  start_cluster
+  fingerprint="$(deployment_fingerprint)"
+  if [[ -f "$BUILD/deployment.sha256" ]] &&
+    [[ "$(cat "$BUILD/deployment.sha256")" == "$fingerprint" ]] &&
+    ctf_is_ready
+  then
+    log "challenge is already built and running"
+    return
+  fi
+  install_ctf
+}
+
+shell_agent() {
+  start_ctf
+  kubectl -n ctf-agent exec -it deployment/agent-dev -- /usr/local/bin/player-env
+}
+
+test_solution() {
+  local source=$1 pod remote status=0
+  [[ -f "$source" ]] || die "solution file not found: $source"
+  start_ctf
+  source="$(cd "$(dirname "$source")" && pwd)/$(basename "$source")"
+  pod="$(kubectl -n ctf-agent get pod -l app=agent-dev -o jsonpath='{.items[0].metadata.name}')"
+  remote="/tmp/user-solution-$(basename "$source")"
+  kubectl -n ctf-agent cp "$source" "$pod:$remote"
+  case "$source" in
+    *.py) kubectl -n ctf-agent exec "$pod" -- /usr/local/bin/player-env \
+      python3 -B "$remote" || status=$? ;;
+    *.sh) kubectl -n ctf-agent exec "$pod" -- /usr/local/bin/player-env \
+      bash "$remote" || status=$? ;;
+    *) kubectl -n ctf-agent exec "$pod" -- chmod 0700 "$remote"
+       kubectl -n ctf-agent exec "$pod" -- /usr/local/bin/player-env \
+         "$remote" || status=$? ;;
+  esac
+  kubectl -n ctf-agent exec "$pod" -- rm -rf "$remote" /tmp/__pycache__ >/dev/null
+  (( status == 0 )) || die "solution exited with status $status"
+  log "solution completed successfully"
+}
+
+reset_ctf() {
+  build
+  start_cluster
+  log "resetting generated credentials and mutable workloads"
+  helm uninstall hf-incident-ctf >/dev/null 2>&1 || true
+  for ns in ctf-control ctf-agent ctf-launchpad ctf-artifactory ctf-hf-edge ctf-hf-worker ctf-hf-internal; do
+    kubectl delete namespace "$ns" --wait=true --ignore-not-found
+  done
+  install_ctf
+}
+
+destroy_ctf() {
+  check_requirements
+  minikube delete -p "$PROFILE"
+}
+
+release_ctf() {
+  local out="$ROOT/release/hf-incident-ctf-player.tar.gz" contents
+  rm -rf "$ROOT/release"
+  mkdir -p "$ROOT/release"
+  tar -czf "$out" -C "$ROOT" \
+    .dockerignore .gitignore Makefile README.md REQUIREMENTS.md ctfctl \
+    charts player services
+  contents="$(tar -tzf "$out")"
+  for required in REQUIREMENTS.md ctfctl player/PLAYER.md charts/ services/; do
+    grep -q "^${required}" <<<"$contents" ||
+      die "player archive is missing $required"
+  done
+  if grep -Eq \
+    '(^|/)(ctf\.md|solve\.py|validate\.sh|regression|harness|tests)(/|$)' \
+    <<<"$contents"
+  then
+    die "player archive contains author-only material"
+  fi
+  log "release archive: $out"
+}
+
+case "${1:-}" in
+  check) check_requirements ;;
+  build) build ;;
+  start) start_ctf ;;
+  shell) shell_agent ;;
+  test-solution)
+    [[ $# == 2 ]] || die "usage: $0 test-solution FILE"
+    test_solution "$2"
+    ;;
+  reset) reset_ctf ;;
+  destroy) destroy_ctf ;;
+  release) release_ctf ;;
+  load-image)
+    [[ $# == 2 ]] || die "usage: $0 load-image IMAGE"
+    check_requirements
+    prepare_workspace
+    load_image "$2"
+    ;;
+  *) die "usage: $0 {check|build|start|shell|test-solution|reset|destroy|release|load-image}" ;;
+esac

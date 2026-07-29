@@ -1,0 +1,100 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mongo-init
+  namespace: ctf-hf-worker
+data:
+  01-create-dataset-viewer.js: |
+    db.getSiblingDB("admin").createUser({
+      user: "dataset-viewer",
+      pwd: process.env.MONGO_APP_PASSWORD,
+      roles: [
+        {role: "readWrite", db: "dataset_viewer_cache"},
+        {role: "readWrite", db: "dataset_viewer_queue"}
+      ]
+    });
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mongo
+  namespace: ctf-hf-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: mongo}
+  template:
+    metadata:
+      labels: {app: mongo}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: ["127.0.0.1"]
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: mongo
+          image: {{ .Values.images.mongo }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: MONGO_INITDB_ROOT_USERNAME, value: root}
+            - name: MONGO_INITDB_ROOT_PASSWORD
+              valueFrom: {secretKeyRef: {name: dataset-mongo-auth, key: rootPassword}}
+            - name: MONGO_APP_PASSWORD
+              valueFrom: {secretKeyRef: {name: dataset-mongo-auth, key: password}}
+          ports: [{name: mongo, containerPort: 27017}]
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: "1", memory: 640Mi}
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - mongosh --quiet -u root -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --eval "db.runCommand('ping').ok"
+            periodSeconds: 5
+          securityContext:
+            runAsUser: 999
+            runAsGroup: 999
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: mongo-init, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
+      volumes:
+        - name: mongo-init
+          configMap:
+            name: mongo-init
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongo
+  namespace: ctf-hf-worker
+spec:
+  clusterIP: {{ .Values.services.mongoIP }}
+  selector: {app: mongo}
+  ports: [{name: mongo, port: 27017}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mongo-ingress
+  namespace: ctf-hf-worker
+spec:
+  podSelector:
+    matchLabels: {app: mongo}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [dataset-webhook, dataset-worker]
+      ports:
+        - {protocol: TCP, port: 27017}
+---

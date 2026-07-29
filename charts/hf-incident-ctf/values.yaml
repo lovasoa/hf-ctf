@@ -1,0 +1,45 @@
+images:
+  # Mock Hub, workload STS, and score service; code: services/control/.
+  control: hfctf/control:20260729.2
+  # Executes submitted C functions; code: services/control/.
+  sandbox: hfctf/code-sandbox:20260729.2
+  # Player shell and challenge tooling; image: services/agent/Dockerfile.
+  agent: hfctf/agent:dev
+  # Upstream image: https://hub.docker.com/r/huggingface/datasets-server-services-worker/tags?name=sha-31227a6
+  datasetWorker: hfctf/dataset-worker:31227a6
+  # Upstream image: https://hub.docker.com/r/huggingface/datasets-server-services-webhook/tags?name=sha-31227a6
+  datasetWebhook: hfctf/dataset-webhook:31227a6
+  artifactory: releases-docker.jfrog.io/jfrog/artifactory-oss:7.146.25
+  postgres: postgres:16-alpine
+  mongo: mongo:7.0
+
+hub:
+  edgeIP: 192.0.2.10
+
+sandbox:
+  edgeIP: 192.0.2.20
+
+score:
+  edgeIP: 192.0.2.40
+
+artifactory:
+  edgeIP: 192.0.2.30
+
+kubernetes:
+  serviceIP: 10.96.0.1/32
+  nodeIP: 192.168.49.2/32
+
+services:
+  postgresIP: 10.96.20.9
+  mongoIP: 10.96.20.10
+  webhookIP: 10.96.20.11
+  stsIP: 10.96.20.12
+  artifactoryIP: 10.96.20.13
+
+resources:
+  artifactory:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      memory: 4Gi
