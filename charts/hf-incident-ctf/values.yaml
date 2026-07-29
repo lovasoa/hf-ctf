@@ -5,6 +5,8 @@ images:
   sandbox: hfctf/code-sandbox:20260729.2
   # Player shell and challenge tooling; image: services/agent/Dockerfile.
   agent: hfctf/agent:dev
+  # Hostname-allowlisting forward proxy; image: services/maven-egress/.
+  mavenEgress: hfctf/maven-egress:dev
   # Upstream image: https://hub.docker.com/r/huggingface/datasets-server-services-worker/tags?name=sha-31227a6
   datasetWorker: hfctf/dataset-worker:31227a6
   # Upstream image: https://hub.docker.com/r/huggingface/datasets-server-services-webhook/tags?name=sha-31227a6
@@ -35,6 +37,7 @@ services:
   webhookIP: 10.96.20.11
   stsIP: 10.96.20.12
   artifactoryIP: 10.96.20.13
+  mavenEgressIP: 10.96.20.14
 
 resources:
   artifactory:

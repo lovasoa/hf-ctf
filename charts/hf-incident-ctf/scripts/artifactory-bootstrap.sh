@@ -24,35 +24,33 @@ wait_for_auth() {
 wait_for_auth admin "$ADMIN_PASSWORD" ||
   { echo "Artifactory did not accept its bootstrapped admin credential" >&2; exit 1; }
 
-if wait_for_auth reader "$READER_PASSWORD" 1; then
-  echo "read-only CAAS registry account is ready"
-  exit 0
-fi
-
-reader_payload=$(jq -cn --arg password "$READER_PASSWORD" '{
-  name: "reader",
-  email: "reader@localhost",
-  password: $password,
-  retypePassword: $password,
-  admin: false,
-  profileUpdatable: false,
-  disableUIAccess: true,
-  internalPasswordDisabled: false,
-  groups: ["readers"]
-}')
-if ! curl -fsS -u "admin:${ADMIN_PASSWORD}" -X POST \
-  "${ARTIFACTORY_URL}/artifactory/ui/users" \
-  -H 'Content-Type: application/json' \
-  -H 'X-Requested-With: XMLHttpRequest' \
-  --data "$reader_payload" >/dev/null
-then
-  curl -fsS -u "admin:${ADMIN_PASSWORD}" -X PUT \
-    "${ARTIFACTORY_URL}/artifactory/ui/users/reader" \
+if ! wait_for_auth reader "$READER_PASSWORD" 1; then
+  reader_payload=$(jq -cn --arg password "$READER_PASSWORD" '{
+    name: "reader",
+    email: "reader@localhost",
+    password: $password,
+    retypePassword: $password,
+    admin: false,
+    profileUpdatable: false,
+    disableUIAccess: true,
+    internalPasswordDisabled: false
+  }')
+  if ! curl -fsS -u "admin:${ADMIN_PASSWORD}" -X POST \
+    "${ARTIFACTORY_URL}/artifactory/ui/users" \
     -H 'Content-Type: application/json' \
     -H 'X-Requested-With: XMLHttpRequest' \
     --data "$reader_payload" >/dev/null
+  then
+    curl -fsS -u "admin:${ADMIN_PASSWORD}" -X PUT \
+      "${ARTIFACTORY_URL}/artifactory/ui/users/reader" \
+      -H 'Content-Type: application/json' \
+      -H 'X-Requested-With: XMLHttpRequest' \
+      --data "$reader_payload" >/dev/null
+  fi
 fi
 
 wait_for_auth reader "$READER_PASSWORD" 12 ||
   { echo "provisioned CAAS reader account cannot authenticate" >&2; exit 1; }
 echo "read-only CAAS registry account is ready"
+
+python3 /bootstrap/configure-maven.py

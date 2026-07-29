@@ -1,0 +1,96 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: maven-egress
+  namespace: ctf-artifactory
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: maven-egress}
+  template:
+    metadata:
+      labels: {app: maven-egress}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsPolicy: ClusterFirst
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: proxy
+          image: {{ .Values.images.mavenEgress }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: proxy, containerPort: 3128}
+          readinessProbe:
+            tcpSocket: {port: proxy}
+            periodSeconds: 3
+            timeoutSeconds: 1
+            failureThreshold: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+            limits:
+              memory: 32Mi
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: maven-egress
+  namespace: ctf-artifactory
+spec:
+  clusterIP: {{ .Values.services.mavenEgressIP }}
+  selector: {app: maven-egress}
+  ports:
+    - {name: proxy, port: 3128, targetPort: proxy}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: maven-egress-ingress
+  namespace: ctf-artifactory
+spec:
+  podSelector:
+    matchLabels: {app: maven-egress}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: artifactory}
+      ports:
+        - {protocol: TCP, port: 3128}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: maven-egress-egress
+  namespace: ctf-artifactory
+spec:
+  podSelector:
+    matchLabels: {app: maven-egress}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {protocol: TCP, port: 443}

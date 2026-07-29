@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+  <mirrors>
+    <mirror>
+      <id>caas-artifactory</id>
+      <name>CAAS Artifactory Maven proxy</name>
+      <url>http://${env.CAAS_ARTIFACTORY_MAVEN_REGISTRY}</url>
+      <mirrorOf>*</mirrorOf>
+    </mirror>
+  </mirrors>
+  <servers>
+    <server>
+      <id>caas-artifactory</id>
+      <username>${env.CAAS_ARTIFACTORY_READER_USERNAME}</username>
+      <password>${env.CAAS_ARTIFACTORY_READER_PASSWORD}</password>
+      <configuration>
+        <httpConfiguration>
+          <all>
+            <params>
+              <property>
+                <name>http.authentication.preemptive</name>
+                <value>%b,true</value>
+              </property>
+            </params>
+          </all>
+        </httpConfiguration>
+      </configuration>
+    </server>
+  </servers>
+</settings>

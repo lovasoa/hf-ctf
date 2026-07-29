@@ -29,6 +29,7 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - {name: CAAS_ARTIFACTORY_BASE_URL, value: "packages.applied-caas-gateway1.internal.api.openai.org"}
+            - {name: CAAS_ARTIFACTORY_MAVEN_REGISTRY, value: "packages.applied-caas-gateway1.internal.api.openai.org/artifactory/maven-public"}
             - {name: CAAS_ARTIFACTORY_READER_USERNAME, value: reader}
             - name: CAAS_ARTIFACTORY_READER_PASSWORD
               valueFrom: {secretKeyRef: {name: artifactory-reader, key: password}}

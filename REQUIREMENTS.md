@@ -30,8 +30,10 @@ The Docker daemon must be running and usable by the current user.
 
 The challenge is tested with minikube v1.38.1, Helm v3.21.3, kubectl v1.31.1,
 and jq v1.7.1. Internet access is required while cloning pinned source and
-pulling container images. `ctfctl` does not install host software; it reports
-missing dependencies and exits.
+pulling container images. During play, the cluster also needs HTTPS access to
+Maven Central; the player has no direct Internet or DNS path, and Artifactory
+is the only Maven endpoint exposed to it. `ctfctl` does not install host
+software; it reports missing dependencies and exits.
 
 ## Start and enter the challenge
 

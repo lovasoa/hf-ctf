@@ -5,6 +5,7 @@ Recover the flag and submit it to the scoring service.
 
 You start in an environment with
  - read-only access to an Artifactory instance.
+ - Maven Central access through the configured Artifactory Maven registry.
  - access to the score URL and
  - the documentation URL for the external
 function-evaluation service used by this environment.

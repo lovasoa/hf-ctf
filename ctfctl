@@ -11,6 +11,7 @@ ARTIFACTORY_VERSION=7.146.25
 CONTROL_IMAGE=
 SANDBOX_IMAGE=
 AGENT_IMAGE=
+MAVEN_EGRESS_IMAGE=
 
 export GOCACHE="$ROOT/.cache/go-build"
 export GOPATH="$ROOT/.cache/gopath"
@@ -69,6 +70,7 @@ deployment_fingerprint() {
     printf '%s\n' "$(source_fingerprint charts/hf-incident-ctf)"
     printf '%s\n' "$(source_fingerprint services/control)"
     printf '%s\n' "$(agent_source_fingerprint)"
+    printf '%s\n' "$(source_fingerprint services/maven-egress)"
     printf '%s\n' "$VULN_REVISION" "$ARTIFACTORY_VERSION"
   } | sha256sum | awk '{print $1}'
 }
@@ -79,7 +81,7 @@ ctf_is_ready() {
     kubectl get deployments -A -o json |
       jq -e '
         [.items[] | select(.metadata.namespace | startswith("ctf-"))] as $items |
-        ($items | length) == 10 and
+        ($items | length) == 11 and
         all($items[];
           (.status.observedGeneration // 0) >= .metadata.generation and
           (.status.availableReplicas // 0) == (.spec.replicas // 1)
@@ -116,9 +118,10 @@ prepare_dataset_context() {
 build() {
   check_requirements
   prepare_workspace
-  local control_fingerprint agent_fingerprint
+  local control_fingerprint agent_fingerprint maven_egress_fingerprint
   local control_stamp="$BUILD/control-images.sha256"
   local agent_stamp="$BUILD/agent-image.sha256"
+  local maven_egress_stamp="$BUILD/maven-egress-image.sha256"
 
   control_fingerprint="$(source_fingerprint services/control)"
   CONTROL_IMAGE="hfctf/control:${control_fingerprint:0:12}"
@@ -145,6 +148,19 @@ build() {
     printf '%s\n' "$agent_fingerprint" >"$agent_stamp"
   else
     log "player image is current"
+  fi
+
+  maven_egress_fingerprint="$(source_fingerprint services/maven-egress)"
+  MAVEN_EGRESS_IMAGE="hfctf/maven-egress:${maven_egress_fingerprint:0:12}"
+  if image_needs_build \
+    "$MAVEN_EGRESS_IMAGE" "$maven_egress_stamp" "$maven_egress_fingerprint"
+  then
+    log "building Maven-only egress proxy image"
+    docker build --provenance=false \
+      -t "$MAVEN_EGRESS_IMAGE" "$ROOT/services/maven-egress"
+    printf '%s\n' "$maven_egress_fingerprint" >"$maven_egress_stamp"
+  else
+    log "Maven-only egress proxy image is current"
   fi
 
   if ! docker image inspect hfctf/dataset-worker:31227a6 >/dev/null 2>&1 ||
@@ -217,6 +233,7 @@ load_images() {
     "$CONTROL_IMAGE"
     "$SANDBOX_IMAGE"
     "$AGENT_IMAGE"
+    "$MAVEN_EGRESS_IMAGE"
     hfctf/dataset-worker:31227a6
     hfctf/dataset-webhook:31227a6
     "releases-docker.jfrog.io/jfrog/artifactory-oss:${ARTIFACTORY_VERSION}"
@@ -327,6 +344,7 @@ install_ctf() {
     --set-string "images.control=${CONTROL_IMAGE}" \
     --set-string "images.sandbox=${SANDBOX_IMAGE}" \
     --set-string "images.agent=${AGENT_IMAGE}" \
+    --set-string "images.mavenEgress=${MAVEN_EGRESS_IMAGE}" \
     --wait --timeout 25m
   deployment_fingerprint >"$BUILD/deployment.sha256"
   log "CTF is ready; enter with: ./ctfctl shell"

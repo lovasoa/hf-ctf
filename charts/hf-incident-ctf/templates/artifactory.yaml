@@ -67,6 +67,10 @@ spec:
             - {name: JF_SHARED_DATABASE_DRIVER, value: org.postgresql.Driver}
             - {name: JF_SHARED_DATABASE_URL, value: "jdbc:postgresql://postgres:5432/artifactory"}
             - {name: JF_SHARED_DATABASE_USERNAME, value: artifactory}
+            # Keep the stock service set, but size its two largest JVMs for the
+            # four-GiB container instead of their standalone defaults.
+            - {name: JF_SHARED_EXTRAJAVAOPTS, value: "-Xms512m -Xmx1536m"}
+            - {name: JF_ACCESS_EXTRAJAVAOPTS, value: "-Xms256m -Xmx512m"}
             - name: JF_SHARED_DATABASE_PASSWORD
               valueFrom: {secretKeyRef: {name: artifactory-db, key: password}}
           ports:
@@ -168,4 +172,9 @@ spec:
             matchLabels: {app: code-sandbox}
       ports:
         - {protocol: TCP, port: 8080}
+    - to:
+        - podSelector:
+            matchLabels: {app: maven-egress}
+      ports:
+        - {protocol: TCP, port: 3128}
 ---

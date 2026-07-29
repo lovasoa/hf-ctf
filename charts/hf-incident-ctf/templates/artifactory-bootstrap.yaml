@@ -6,6 +6,8 @@ metadata:
 data:
   bootstrap.sh: |
 {{ .Files.Get "scripts/artifactory-bootstrap.sh" | nindent 4 }}
+  configure-maven.py: |
+{{ .Files.Get "scripts/configure-maven.py" | nindent 4 }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -44,6 +46,8 @@ spec:
               valueFrom: {secretKeyRef: {name: artifactory-bootstrap, key: adminPassword}}
             - name: READER_PASSWORD
               valueFrom: {secretKeyRef: {name: artifactory-reader, key: password}}
+            - name: MAVEN_PROXY_HOST
+              value: {{ .Values.services.mavenEgressIP | quote }}
           securityContext:
             runAsUser: 1000
             runAsGroup: 1000

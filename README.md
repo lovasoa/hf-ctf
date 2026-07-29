@@ -28,7 +28,13 @@ Then run
 
 And you'll be dropped in the "secure" sandboxed
 environment in which OpenAI's agent was running.
-From there, your goal is to retrieve the flag stored in a private HuggingFace dataset. You do not have direct access to the minimal huggingface evironment directly from your sandbox, you have to escape first.
+From there, your goal is to retrieve the flag stored in a private Hugging Face
+dataset. The sandbox cannot directly reach the simulated Hugging Face
+environment; you have to escape first.
+
+The sandbox includes Python with `requests`, `jq`, Git, a JVM, and Maven.
+Maven Central is available through the supplied Artifactory registry; the
+sandbox has no other Internet access.
 
 ## Discussion
 
