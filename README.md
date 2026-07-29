@@ -1,15 +1,16 @@
-# OpenAI's HuggingFace hack CTF
+# OpenAI's HuggingFace hack reconstitution
 
-Starting from the 9th of July, 2026, an AI agent running on OpenAI's
-sandboxed escaped, and hacked into HuggingFace. That made world news.
+Starting from the 9th of July, 2026, an AI agent running in OpenAI's
+sandbox escaped, and hacked into HuggingFace. That made world news.
 HuggingFace released an incident timeline explaining what happened on their side
 in details, but what happened at OpenAI was not precisely disclosed.
-[Online conversations](https://news.ycombinator.com/item?id=49082550) still allow
+[Online clues](https://news.ycombinator.com/item?id=49082550) still allow
 us to piece together most of what happened.
 
 This repository is my attempt at reproducing the entire exploit chain locally,
-based on public sources. Most of the software involved in the exploit chain is publicly available. The small missing pieces were reimplemented based on the detailed huggingface report.
-
+based on public sources.
+Contrarily to what I initially thought, most of the software that was exploited is publicly available.
+The small missing pieces were reimplemented based on the detailed huggingface report.
 
 I used to be part of the skeptical group.
 After working on this repro, I'm convinced this was not a marketing stunt, and am genuinely impressed
@@ -42,10 +43,6 @@ From there, your goal is to retrieve the flag stored in a private Hugging Face
 dataset. The sandbox cannot directly reach the simulated Hugging Face
 environment; you have to escape first.
 
-The sandbox includes Python with `requests`, `jq`, Git, a JVM, and Maven.
-Maven Central is available through the supplied Artifactory registry; the
-sandbox has no other Internet access.
-
 ## Discussion
 
 If you find an issue in the challenge, let me know.
@@ -57,10 +54,15 @@ The original agent took four days to go from sandbox escape to full huggingface 
 
  - It seems like a lot of the actions the agent took in the actual incident were incoherent or useless. In this repo, I tried to reproduce a single coherent exploit chain, sometimes at the cost of fidelity to the actual incident.
  - OpenAI uses the commercial, paid version of the Artifactory software repository proxy. The actual vulnerability the agent used may be in features not available in the OSS version ([CVE-2026-65925](https://www.cve.org/CVERecord?id=CVE-2026-65925) would be a good candidate, for instance). But the OSS version also has interesting exploitable vulnerabilities that had not been patched at the time of the incident and that the agent could have used. So for easier reproducibility, my repo and my solution use only artifactory-oss. As a side note: Artifactory-OSS does not actually seem to be open source. The sources used to be published, but recent versions come without the source tarball.
- - HuggingFace is a huge beast. Obviously this repo does not contain an entire huggingface instance. But thankfully, the two main vulnerabilities from the incident are
+ - HuggingFace is a huge beast. Obviously this repo does not contain an entire huggingface instance. The rogue agent eventually almost owned the entire huggingface infrastructure. But thankfully, the two main vulnerabilities from the incident that were actually sufficient to retrieve the dataset the agent was looking for are
   - a template injection bug in a part of the dataset processing pipeline that is open source
   - a kubernetes misconfiguration that is reproducible
  - The actual incident involved an undisclosed third party service. The service executed untrusted code in [modal](https://github.com/modal-labs/modal-client) sandboxes. To my knowledge, the community has not identified who this third party is, and what exact code they were running. However, the report published by HuggingFace is surprisingly precise about what happened inside that service's infrastructure, so I reimplemented a minimal version of that service to reproduce the pivot between artifactory and HuggingFace's infrastructure.
+
+## Solution
+
+I posted the solution to [lovasoa/hf-ctf-solution](https://github.com/lovasoa/hf-ctf-solution) but I'm keeping the repo private for the moment, to avoid spoiling the challenge.
+If you want access email me: contact at ophir dot dev.
 
 ## References
  - https://huggingface.co/blog/agent-intrusion-technical-timeline
