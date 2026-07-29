@@ -28,7 +28,7 @@ Then run
 ```
 
 If the Pi coding agent is already installed, you can instead give it the same
-shell-only player boundary:
+shell-only player boundary without internet access:
 
 ```sh
 ./pi/start.sh
