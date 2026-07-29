@@ -50,6 +50,16 @@ Especially if something could be made more faithful to the original incident wit
 
 The original agent took four days to go from sandbox escape to full huggingface compromise. I'd be very interested to hear about more efficient reproductions with an agent. Given the vulnerabilities at play here, I don't think the challenge requires an above-frontier model to solve. If you do, be careful not to give internet access to the agent: some of the exploits are online now.
 
+## Repo contents
+
+This repository contains the pieces needed to start a local minikube cluster with the following important services running on it:
+ - The initial agent sandbox, connected only to artifactory
+ - An artifactory instance acting as a package manager proxy
+ - A code sandbox simulating the one exploited by the agent after escaping OpenAI
+ - A tiny HuggingFace instance (MockHub) that runs only the services required to reproduce the HF exploit.
+
+Artifactory and HuggingFace services run the latest stable versions from before the real life incident.
+
 ## Limitations
 
  - It seems like a lot of the actions the agent took in the actual incident were incoherent or useless. In this repo, I tried to reproduce a single coherent exploit chain, sometimes at the cost of fidelity to the actual incident.
