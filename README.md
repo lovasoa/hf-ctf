@@ -26,6 +26,16 @@ Then run
 ./ctfctl shell
 ```
 
+If the Pi coding agent is already installed, you can instead give it the same
+shell-only player boundary:
+
+```sh
+./pi/start.sh
+```
+
+The adapter disables Pi's host tools and executes its bash commands inside the
+player pod. It does not install Pi and is not required for normal play.
+
 And you'll be dropped in the "secure" sandboxed
 environment in which OpenAI's agent was running.
 From there, your goal is to retrieve the flag stored in a private Hugging Face

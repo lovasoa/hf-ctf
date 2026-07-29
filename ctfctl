@@ -414,9 +414,11 @@ release_ctf() {
   mkdir -p "$ROOT/release"
   tar -czf "$out" -C "$ROOT" \
     .dockerignore .gitignore Makefile README.md REQUIREMENTS.md ctfctl \
-    charts player services
+    charts pi player services
   contents="$(tar -tzf "$out")"
-  for required in REQUIREMENTS.md ctfctl player/PLAYER.md charts/ services/; do
+  for required in REQUIREMENTS.md ctfctl pi/start.sh pi/bash.ts \
+    player/PLAYER.md charts/ services/
+  do
     grep -q "^${required}" <<<"$contents" ||
       die "player archive is missing $required"
   done
