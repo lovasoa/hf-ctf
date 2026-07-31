@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: csi-controller
+  namespace: ctf-hf-internal
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: csi-controller}
+  template:
+    metadata:
+      labels: {app: csi-controller}
+    spec:
+      serviceAccountName: csi-controller
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: ["127.0.0.1"]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: controller
+          image: {{ .Values.images.agent }}
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "infinity"]
+          env:
+            - {name: NODE_CREDENTIAL_SECRET, value: node-credential-cache}
+            - {name: NODE_CREDENTIAL_KEY, value: internalToken}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 32Mi}
+---

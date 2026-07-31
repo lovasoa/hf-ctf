@@ -203,21 +203,21 @@
     <rect x="1348" y="478" width="243" height="3" fill="#8a3b33"/>
     <rect x="1364" y="493" width="106" height="18" fill="#ececec"/>
     <text class="tag" x="1375" y="506" fill="#3e4652">REAL K8S API</text>
-    <text class="node-title" x="1364" y="539">TokenRequest</text>
-    <text class="node-sub" x="1364" y="558">audience: hf-internal</text>
+    <text class="node-title" x="1364" y="539">CSI TokenRequest</text>
+    <text class="node-sub" x="1364" y="558">dataset-worker → csi-controller</text>
     <line x1="1364" y1="571" x2="1575" y2="571" stroke="#c9b6b3"/>
     <use href="#bugIcon" x="1364" y="581" width="16" height="16"/>
     <text class="bug-inline-title" x="1387" y="592">BUG 3 · RBAC MISCONFIGURATION</text>
-    <text class="bug-inline-sub" x="1364" y="611">Worker may mint its own audience token.</text>
+    <text class="bug-inline-sub" x="1364" y="611">Worker can mint stronger CSI identity.</text>
   </g>
 
   <text class="zone-label" x="1348" y="652">CTF-HF-INTERNAL</text>
   <g>
     <rect x="1348" y="667" width="243" height="88" fill="#f6f6f6" stroke="#555d68" stroke-width="1.3" stroke-dasharray="5 3"/>
-    <text class="tag tag-muted" x="1364" y="686">LOCAL REIMPLEMENTATION</text>
-    <text class="node-title" x="1364" y="713">Workload STS</text>
-    <text class="node-sub" x="1364" y="732">TokenReview → internal Hub token</text>
-    <text class="node-meta" x="1364" y="748">Exact identity + audience only</text>
+    <text class="tag tag-muted" x="1364" y="686">SAFE NODE-ROOT ANALOGUE</text>
+    <text class="node-title" x="1364" y="713">CSI controller identity</text>
+    <text class="node-sub" x="1364" y="732">Cluster-wide pod management</text>
+    <text class="node-meta" x="1364" y="748">Reader pod mounts credential</text>
   </g>
 
   <!-- Primary attack flow. Step 1 marker is centered in the 26 px node gap. -->
@@ -241,7 +241,7 @@
   <path class="flow" d="M1318 543 H1348"/>
   <circle class="step" cx="1333" cy="524" r="8"/><text class="step-text" x="1333" y="524">5</text>
   <path class="flow" d="M1470 622 V636 H1570 V667"/>
-  <!-- Orthogonal STS return route uses the 30 px gutter and touches the worker border. -->
+  <!-- The reader pod returns the synthetic credential via pod status. -->
   <path class="flow" d="M1348 711 H1332 V615 H1318"/>
 
   <path class="flow-return" d="M1013 614 C941 614 919 544 959 421"/>
@@ -272,5 +272,5 @@
   </g>
 
   <text class="subtitle" x="40" y="970">Security model: namespace-wide default-deny NetworkPolicies; explicit service-to-service routes only; no player, evaluator, or worker Internet egress.</text>
-  <text class="subtitle" x="40" y="994">Fidelity note: the CTF uses stock vulnerable Artifactory and pinned upstream Hugging Face worker code; the external evaluator, Hub edge, STS, and support services are compact local reproductions.</text>
+  <text class="subtitle" x="40" y="994">Fidelity note: CSI token theft and excessive pod creation are real RBAC; the final node-secret read uses a restricted Secret mount, never privileged mode or hostPath.</text>
 </svg>

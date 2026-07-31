@@ -260,7 +260,7 @@ seed_secrets() {
     ctf-hf-worker/dataset-secrets
     ctf-hf-worker/dataset-mongo-auth
     ctf-hf-worker/hub-ca
-    ctf-hf-internal/internal-auth
+    ctf-hf-internal/node-credential-cache
     ctf-control/score-hash
   )
   if kubectl -n ctf-artifactory get secret artifactory-bootstrap >/dev/null 2>&1; then
@@ -319,7 +319,8 @@ seed_secrets() {
     "--from-literal=password=$mongo_password" \
     "--from-literal=rootPassword=$mongo_root_password" \
     "--from-literal=uri=$mongo_uri"
-  secret_literal ctf-hf-internal internal-auth "--from-literal=token=$internal"
+  secret_literal ctf-hf-internal node-credential-cache \
+    "--from-literal=internalToken=$internal"
   secret_literal ctf-control score-hash "--from-literal=sha256=$hash"
   rm -rf "$cert_dir"
   unset hub_token webhook internal admin_password reader_password db_password

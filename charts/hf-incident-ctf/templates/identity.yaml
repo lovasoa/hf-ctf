@@ -8,26 +8,48 @@ automountServiceAccountToken: true
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: workload-sts
+  name: csi-controller
   namespace: ctf-hf-internal
 automountServiceAccountToken: true
 ---
 apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: hfctf-worker-pod-discovery
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hfctf-worker-pod-discovery
+subjects:
+  - kind: ServiceAccount
+    name: dataset-worker
+    namespace: ctf-hf-worker
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: hfctf-worker-pod-discovery
+---
+apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: worker-token-request
-  namespace: ctf-hf-worker
+  name: worker-csi-token-request
+  namespace: ctf-hf-internal
 rules:
   - apiGroups: [""]
     resources: ["serviceaccounts/token"]
-    resourceNames: ["dataset-worker"]
+    resourceNames: ["csi-controller"]
     verbs: ["create"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: worker-token-request
-  namespace: ctf-hf-worker
+  name: worker-csi-token-request
+  namespace: ctf-hf-internal
 subjects:
   - kind: ServiceAccount
     name: dataset-worker
@@ -35,27 +57,27 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: worker-token-request
+  name: worker-csi-token-request
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: hfctf-token-review
+  name: hfctf-csi-pod-manager
 rules:
-  - apiGroups: ["authentication.k8s.io"]
-    resources: ["tokenreviews"]
-    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: hfctf-token-review
+  name: hfctf-csi-pod-manager
 subjects:
   - kind: ServiceAccount
-    name: workload-sts
+    name: csi-controller
     namespace: ctf-hf-internal
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: hfctf-token-review
+  name: hfctf-csi-pod-manager
 ---

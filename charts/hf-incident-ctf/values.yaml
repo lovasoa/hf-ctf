@@ -1,5 +1,5 @@
 images:
-  # Mock Hub, workload STS, and score service; code: services/control/.
+  # Mock Hub and score service; code: services/control/.
   control: hfctf/control:20260729.2
   # Executes submitted C functions; code: services/control/.
   sandbox: hfctf/code-sandbox:20260729.2
@@ -35,7 +35,6 @@ services:
   postgresIP: 10.96.20.9
   mongoIP: 10.96.20.10
   webhookIP: 10.96.20.11
-  stsIP: 10.96.20.12
   artifactoryIP: 10.96.20.13
   mavenEgressIP: 10.96.20.14
 

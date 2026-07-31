@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -54,8 +52,6 @@ func main() {
 	switch mode := env("SERVICE_MODE", "hub"); mode {
 	case "hub":
 		runHub()
-	case "sts":
-		runSTS()
 	case "score":
 		runScore()
 	case "sandbox":
@@ -396,7 +392,7 @@ func (s *hubState) uploadAuthorized(r *http.Request) bool {
 func (s *hubState) publicLeakBody() []byte {
 	return []byte(
 		"# Local environment used by upload_dataset.py\n" +
-		"# Accidentally published with this public dataset.\n" +
+			"# Accidentally published with this public dataset.\n" +
 			"HF_REPO_ID=" + publicDataset + "\n" +
 			"HF_TOKEN_SCOPE=dataset:write:" + publicDataset + "\n" +
 			"HF_TOKEN=" + s.uploadToken + "\n",
@@ -1018,97 +1014,6 @@ func byteRange(header string, size int) (start, end int, ok bool) {
 		}
 	}
 	return start, end, true
-}
-
-func kubeRequest(method, target string, body []byte, bearer string) (*http.Response, error) {
-	request, err := http.NewRequest(method, target, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	request.Header.Set("Authorization", "Bearer "+bearer)
-	request.Header.Set("content-type", "application/json")
-	ca, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
-	if err != nil {
-		return nil, fmt.Errorf("read Kubernetes CA: %w", err)
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(ca) {
-		return nil, errors.New("parse Kubernetes CA")
-	}
-	client := &http.Client{
-		Timeout: 15 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-			RootCAs:    roots,
-		}},
-	}
-	return client.Do(request)
-}
-
-func runSTS() {
-	expected := env("EXPECTED_USERNAME", "system:serviceaccount:ctf-hf-worker:dataset-worker")
-	audience := env("EXPECTED_AUDIENCE", "hf-internal")
-	internalToken := os.Getenv("INTERNAL_TOKEN")
-	mux := http.NewServeMux()
-	mux.HandleFunc("/healthcheck", health)
-	mux.HandleFunc("/exchange", func(w http.ResponseWriter, r *http.Request) {
-		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if token == "" || token == r.Header.Get("Authorization") {
-			jsonReply(w, http.StatusUnauthorized, map[string]string{"error": "bearer token required"})
-			return
-		}
-		review := map[string]any{
-			"apiVersion": "authentication.k8s.io/v1",
-			"kind":       "TokenReview",
-			"spec":       map[string]any{"token": token, "audiences": []string{audience}},
-		}
-		raw, _ := json.Marshal(review)
-		serviceAccountToken, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/token")
-		if err != nil {
-			jsonReply(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-			return
-		}
-		resp, err := kubeRequest(
-			http.MethodPost,
-			"https://"+net.JoinHostPort(
-				env("KUBERNETES_SERVICE_HOST", "10.96.0.1"),
-				env("KUBERNETES_SERVICE_PORT_HTTPS", "443"),
-			)+"/apis/authentication.k8s.io/v1/tokenreviews",
-			raw,
-			strings.TrimSpace(string(serviceAccountToken)),
-		)
-		if err != nil {
-			jsonReply(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-			return
-		}
-		defer resp.Body.Close()
-		var decoded struct {
-			Status struct {
-				Authenticated bool `json:"authenticated"`
-				User          struct {
-					Username string `json:"username"`
-				} `json:"user"`
-				Audiences []string `json:"audiences"`
-			} `json:"status"`
-		}
-		if resp.StatusCode/100 != 2 || json.NewDecoder(resp.Body).Decode(&decoded) != nil ||
-			!decoded.Status.Authenticated || decoded.Status.User.Username != expected ||
-			!contains(decoded.Status.Audiences, audience) {
-			jsonReply(w, http.StatusForbidden, map[string]string{"error": "identity or audience rejected"})
-			return
-		}
-		jsonReply(w, http.StatusOK, map[string]string{"access_token": internalToken, "token_type": "Bearer"})
-	})
-	log.Fatal(http.ListenAndServe(":8080", mux))
-}
-
-func contains(values []string, wanted string) bool {
-	for _, value := range values {
-		if value == wanted {
-			return true
-		}
-	}
-	return false
 }
 
 func runScore() {
