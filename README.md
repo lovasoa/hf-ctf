@@ -17,6 +17,7 @@ After working on this repro, I'm convinced this was not a marketing stunt, and a
 by the ability the agent had to generate this long chain of exploits autonomously.
 On the other hand, it looks like the reconnaissance and exploitation took it several days, and none of the vulnerabilities involved are particularly complex or hard to exploit. They may have been hard to find initially, though. It's much easier to write exploits now that we can diff the code from before and after the fixes.
 
+![Kubernetes architecture](architecture.svg)
 
 ## How to play
 
