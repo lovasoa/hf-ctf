@@ -78,7 +78,7 @@ If you want access email me: contact at ophir dot dev.
  - https://huggingface.co/blog/agent-intrusion-technical-timeline
  - https://cloudsecurityalliance.org/artifacts/hugging-face-ciso-post-mortem
  - https://www.hacktron.ai/blog/here-is-how-openai-model-hacked-huggingface
- - https://openai.com/fr-FR/index/hugging-face-model-evaluation-security-incident/
+ - https://openai.com/index/hugging-face-model-evaluation-security-incident/
 
 ## AI usage disclosure
 
